@@ -3,7 +3,7 @@ import type { Request, Response } from "express";
 import {
   createTransactionController,
   getResultFromTransactionController,
-} from "./transaction.controller";
+} from "../controllers/transaction.controller";
 import { transactionStore } from "../services/transaction-store.service";
 import * as transactionService from "../services/transaction.service";
 import type { StoredTransaction, WebpayCommitResponse } from "../types/transaction.types";

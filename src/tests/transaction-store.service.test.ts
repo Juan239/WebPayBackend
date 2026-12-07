@@ -5,7 +5,7 @@ import {
   createTransactionStore,
   isAuthorizedCommit,
   type RedisStoreClient,
-} from "./transaction-store.service";
+} from "../services/transaction-store.service";
 import type { WebpayCommitResponse } from "../types/transaction.types";
 
 const createMockRedis = () => {
