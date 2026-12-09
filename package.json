@@ -4,8 +4,9 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev" : "bun --watch src/server.ts",
-    "build": "bun build src/server.ts --outdir dist --target bun"
+    "dev": "bun --watch src/server.ts",
+    "build": "bun build src/server.ts --outdir dist --target bun",
+    "test": "bun test"
   },
   "devDependencies": {
     "@types/bun": "latest",

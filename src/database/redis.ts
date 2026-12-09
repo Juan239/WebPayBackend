@@ -5,9 +5,9 @@ let client: RedisClient | null = null;
 export const getRedisClient = (): RedisClient => {
   if (client) return client;
 
-  const url = process.env.REDIS_URL || process.env.redis_URL;
+  const url = process.env.REDIS_URL;
   if (!url) {
-    throw new Error("Falta REDIS_URL (o redis_URL) en .env");
+    throw new Error("Falta REDIS_URL en .env");
   }
 
   client = new RedisClient(url);

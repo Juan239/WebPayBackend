@@ -1,7 +1,8 @@
 import cors from "cors";
-import express, { type NextFunction, type Request, type Response } from "express";
+import express from "express";
 import helmet from "helmet";
 import { connectRedis } from "./database/redis";
+import { errorMiddleware } from "./middlewares/error.middleware";
 import transactionRoutes from "./routes/transaction.routes";
 
 const SERVER_PORT = Number(process.env.PORT) || 4090;
@@ -15,12 +16,7 @@ app.use(express.json());
 
 app.use("/api", transactionRoutes);
 
-app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  console.error("Error en servidor:", err);
-  const message =
-    err instanceof Error ? err.message : "Error interno del servidor";
-  return res.status(500).json({ error: message });
-});
+app.use(errorMiddleware);
 
 const startServer = async () => {
   await connectRedis();
@@ -29,7 +25,4 @@ const startServer = async () => {
   });
 };
 
-startServer().catch((error) => {
-  console.error("No se pudo iniciar el servidor:", error);
-  process.exit(1);
-});
+startServer()

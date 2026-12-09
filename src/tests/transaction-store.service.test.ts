@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   COMPLETED_TTL_SECONDS,
+  CONFIRM_LOCK_TTL_SECONDS,
   PENDING_TTL_SECONDS,
   createTransactionStore,
   isAuthorizedCommit,
@@ -15,9 +16,19 @@ const createMockRedis = () => {
     async get(key) {
       return data.get(key)?.value ?? null;
     },
-    async set(key, value, _ex, seconds) {
-      data.set(key, { value, ttl: seconds });
+    async set(key: string, value: string, ...options: Array<string | number>) {
+      const hasNx = options.includes("NX");
+      if (hasNx && data.has(key)) {
+        return null;
+      }
+
+      const exIndex = options.indexOf("EX");
+      const ttl = exIndex >= 0 ? Number(options[exIndex + 1]) : 0;
+      data.set(key, { value, ttl });
       return "OK";
+    },
+    async del(key: string) {
+      return data.delete(key) ? 1 : 0;
     },
   };
 
@@ -104,5 +115,17 @@ describe("transaction-store.service", () => {
 
     const cancelled = await store.markTransactionCancelled("tok-cancel");
     expect(cancelled?.state).toBe("CANCELLED");
+  });
+
+  test("adquiere y libera lock exclusivo de confirmación con NX y TTL", async () => {
+    const { client, data } = createMockRedis();
+    const store = createTransactionStore(client);
+
+    expect(await store.acquireConfirmLock("tok-lock")).toBe(true);
+    expect(data.get("lock:tx:tok-lock")?.ttl).toBe(CONFIRM_LOCK_TTL_SECONDS);
+    expect(await store.acquireConfirmLock("tok-lock")).toBe(false);
+
+    await store.releaseConfirmLock("tok-lock");
+    expect(await store.acquireConfirmLock("tok-lock")).toBe(true);
   });
 });

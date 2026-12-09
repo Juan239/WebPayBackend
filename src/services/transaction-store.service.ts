@@ -6,16 +6,20 @@ import type {
   WebpayCommitResponse,
 } from "../types/transaction.types";
 
-export const PENDING_TTL_SECONDS = 30 * 60; // 30 minutos
-export const COMPLETED_TTL_SECONDS = 24 * 60 * 60; // 24 horas
+export const PENDING_TTL_SECONDS = 15 * 60; // 15 minutos
+export const COMPLETED_TTL_SECONDS = 30 * 60; // 30 minutos
+export const CONFIRM_LOCK_TTL_SECONDS = 15; // 15 segundos
 
 export interface RedisStoreClient {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, ex: "EX", seconds: number): Promise<unknown>;
+  set(key: string, value: string, ...options: string[]): Promise<unknown>;
+  del(key: string): Promise<number>;
 }
 
 const txKey = (token: string) => `tx:${token}`;
 const orderKey = (buyOrder: string) => `order:${buyOrder}`;
+const lockKey = (token: string) => `lock:tx:${token}`;
 
 export const isAuthorizedCommit = (result: WebpayCommitResponse): boolean =>
   result.status === "AUTHORIZED" && result.response_code === 0;
@@ -99,6 +103,21 @@ export const createTransactionStore = (providedClient?: RedisStoreClient) => {
       await client.set(orderKey(updated.buyOrder), token, "EX", COMPLETED_TTL_SECONDS);
 
       return updated;
+    },
+
+    async acquireConfirmLock(token: string): Promise<boolean> {
+      const result = await getClient().set(
+        lockKey(token),
+        "1",
+        "EX",
+        String(CONFIRM_LOCK_TTL_SECONDS),
+        "NX",
+      );
+      return result === "OK";
+    },
+
+    async releaseConfirmLock(token: string): Promise<void> {
+      await getClient().del(lockKey(token));
     },
   };
 };

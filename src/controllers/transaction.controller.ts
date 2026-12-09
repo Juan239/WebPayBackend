@@ -1,14 +1,23 @@
-import type { NextFunction, Request, Response } from "express";
-import { redirectUrl } from "../constants/redirect";
+import type { Request, Response } from "express";
+import { REDIRECT_URL, WEBPAY_TOKEN_REGEX } from "../constants/";
 import { transactionStore } from "../services/transaction-store.service";
 import { confirmTransaction, createTransaction } from "../services/transaction.service";
+import type { WebpayCommitResponse } from "../types/transaction.types";
 import { generateRandomBuyOrder, generateRandomSessionID } from "../utils/random";
 
-export const createTransactionController = async (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => {
+const toPublicTransactionResult = (result: WebpayCommitResponse) => ({
+  status: result.status,
+  amount: result.amount,
+  response_code: result.response_code,
+  buy_order: result.buy_order,
+  transaction_date: result.transaction_date,
+  authorization_code: result.authorization_code,
+  payment_type_code: result.payment_type_code,
+  installments_number: result.installments_number,
+  card_detail: result.card_detail,
+});
+
+export const createTransactionController = async (req: Request, res: Response) => {
   try {
     const amount = Number(req.body?.amount);
 
@@ -25,7 +34,7 @@ export const createTransactionController = async (
       buyOrder,
       sessionID,
       amount,
-      redirectUrl,
+      REDIRECT_URL,
     );
 
     await transactionStore.savePendingTransaction({
@@ -37,18 +46,16 @@ export const createTransactionController = async (
 
     return res.status(200).json({ token, url });
   } catch (error) {
-    return next(error);
+    console.error("Error al crear la transacción:", error);
+    return res.status(500).json({
+      error: "No se pudo iniciar la transacción. Intenta nuevamente.",
+    });
   }
 };
 
-export const getResultFromTransactionController = async (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => {
+export const getResultFromTransactionController = async (req: Request, res: Response) => {
   try {
-    const token =
-      typeof req.query.token_ws === "string" ? req.query.token_ws.trim() : "";
+    const token = typeof req.body?.token_ws === "string" ? req.body.token_ws.trim() : "";
 
     if (!token) {
       return res.status(400).json({
@@ -56,26 +63,58 @@ export const getResultFromTransactionController = async (
       });
     }
 
-    const stored = await transactionStore.getTransactionByToken(token);
-    if (stored?.result) {
-      return res.status(200).json(stored.result);
-    }
-
-    const result = await confirmTransaction(token);
-
-    if (
-      stored &&
-      (result.amount !== stored.amount || result.buy_order !== stored.buyOrder)
-    ) {
-      return res.status(409).json({
-        error: "Los datos confirmados por Webpay no coinciden con la orden original",
+    if (!WEBPAY_TOKEN_REGEX.test(token)) {
+      return res.status(400).json({
+        error: "El parámetro token_ws tiene un formato inválido",
       });
     }
 
-    await transactionStore.saveTransactionResult(token, result);
+    const stored = await transactionStore.getTransactionByToken(token);
+    if (!stored) {
+      return res.status(404).json({
+        error: "Transacción no encontrada o expirada",
+      });
+    }
 
-    return res.status(200).json(result);
+    if (stored.result) {
+      return res.status(200).json(toPublicTransactionResult(stored.result));
+    }
+
+    const lockAcquired = await transactionStore.acquireConfirmLock(token);
+    if (!lockAcquired) {
+      return res.status(409).json({
+        error: "La transacción ya está siendo confirmada. Intenta nuevamente en unos segundos.",
+      });
+    }
+
+    try {
+      const latest = await transactionStore.getTransactionByToken(token);
+      if (latest?.result) {
+        return res.status(200).json(toPublicTransactionResult(latest.result));
+      }
+
+      const result = await confirmTransaction(token);
+
+      if (
+        result.amount !== stored.amount ||
+        result.buy_order !== stored.buyOrder ||
+        result.session_id !== stored.sessionId
+      ) {
+        return res.status(409).json({
+          error: "Los datos confirmados por Webpay no coinciden con la orden original",
+        });
+      }
+
+      await transactionStore.saveTransactionResult(token, result);
+
+      return res.status(200).json(toPublicTransactionResult(result));
+    } finally {
+      await transactionStore.releaseConfirmLock(token);
+    }
   } catch (error) {
-    return next(error);
+    console.error("Error al confirmar la transacción:", error);
+    return res.status(500).json({
+      error: "No se pudo confirmar la transacción. Intenta nuevamente.",
+    });
   }
 };
